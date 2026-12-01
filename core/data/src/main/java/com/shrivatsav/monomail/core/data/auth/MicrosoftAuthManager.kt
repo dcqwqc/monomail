@@ -23,6 +23,10 @@ class MicrosoftAuthManager(private val context: Context, private val accountMana
     private var msalApp: com.microsoft.identity.client.IMultipleAccountPublicClientApplication? = null
     private val scopes = arrayOf("User.Read", "Mail.Read", "Mail.ReadWrite", "Mail.Send")
     suspend fun initialize(): String? = suspendCancellableCoroutine { continuation ->
+        if (context.packageName != "com.shrivatsav.monomail") {
+            continuation.resume("Microsoft sign-in requires OAuth registration for this build. Use your existing Outlook client for now.")
+            return@suspendCancellableCoroutine
+        }
         if (msalApp != null) {
             continuation.resume(null)
             return@suspendCancellableCoroutine

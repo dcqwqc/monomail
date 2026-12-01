@@ -94,11 +94,11 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.shrivatsav.monomail"
+        applicationId = "de.qwqc.monomail"
         minSdk = 26
         targetSdk = 37
         versionCode = 93
-        versionName = "1.8.13"
+        versionName = "1.8.13-qwqc.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -133,7 +133,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("release")
+            if (releaseKeystoreFile != null) signingConfig = signingConfigs.getByName("release")
         }
     }
 

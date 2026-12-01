@@ -99,7 +99,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:host="com.shrivatsav.monomail"
+                    android:host="${applicationId}"
                     android:pathPrefix="/"
                     android:scheme="msauth" />
             </intent-filter>
