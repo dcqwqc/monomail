@@ -400,24 +400,12 @@ class InboxViewModel @Inject constructor(
 
     private fun startForegroundPolling() {
         viewModelScope.launch {
-            var lastPollMs = 0L
             while (true) {
-                delay(pollingIntervalMs)
-                if (pollingIntervalMs == Long.MAX_VALUE) continue
-                if (!_isForegroundPollingEnabled) continue
-                val effectiveInterval = computeEffectiveInterval(lastPollMs)
-                if (System.currentTimeMillis() - lastPollMs >= effectiveInterval || lastPollMs == 0L) {
-                    lastPollMs = System.currentTimeMillis()
-                    executePoll()
-                }
+                delay(ADAPTIVE_POLL_MS)
+                if (pollingIntervalMs == Long.MAX_VALUE || !_isForegroundPollingEnabled) continue
+                executePoll()
             }
         }
-    }
-
-    private fun computeEffectiveInterval(lastPollMs: Long): Long {
-        if (pollingIntervalMs <= ADAPTIVE_POLL_MS || lastPollMs == 0L) return pollingIntervalMs
-        val elapsed = System.currentTimeMillis() - lastPollMs
-        return if (elapsed >= ADAPTIVE_POLL_MS) ADAPTIVE_POLL_MS else pollingIntervalMs
     }
 
     private suspend fun executePoll() {

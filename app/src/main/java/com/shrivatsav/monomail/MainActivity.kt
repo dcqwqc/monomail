@@ -124,17 +124,18 @@ class MainActivity : ComponentActivity() {
         CoroutineScope(Dispatchers.IO).launch {
             accountManager.setLastActiveTime(System.currentTimeMillis())
         }
+        scheduleAdaptiveSync(0)
     }
 
 
     override fun onStop() {
         super.onStop()
-        scheduleAdaptiveSync()
+        scheduleAdaptiveSync(1)
     }
 
-    private fun scheduleAdaptiveSync() {
+    private fun scheduleAdaptiveSync(delayMinutes: Long) {
         val workRequest = OneTimeWorkRequestBuilder<EmailSyncWorker>()
-            .setInitialDelay(1, TimeUnit.MINUTES)
+            .setInitialDelay(delayMinutes, TimeUnit.MINUTES)
             .setConstraints(
                 Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -143,7 +144,7 @@ class MainActivity : ComponentActivity() {
             .build()
         WorkManager.getInstance(this).enqueueUniqueWork(
             "adaptive_email_sync",
-            ExistingWorkPolicy.REPLACE,
+            ExistingWorkPolicy.KEEP,
             workRequest
         )
     }
@@ -171,7 +172,7 @@ class MainActivity : ComponentActivity() {
             .build()
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
             "EmailSyncWork",
-            ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE,
+            ExistingPeriodicWorkPolicy.UPDATE,
             workRequest
         )
         scheduleRenewalWorker()
