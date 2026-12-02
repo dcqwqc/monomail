@@ -79,9 +79,6 @@ class EmailSyncWorker @AssistedInject constructor(
             return handleSyncFailure(accountId, refreshResult.exceptionOrNull())
         }
 
-        // Trigger body backfill for any emails that synced without body content
-        emailRepository.triggerBodyBackfill(accountId)
-
         val newestThread = emailRepository.getLatestInboxThread(accountId) ?: run {
             Log.w("EmailSyncWorker", "getLatestInboxThread returned null for $accountId")
             return Pair(false, false)
@@ -116,7 +113,8 @@ class EmailSyncWorker @AssistedInject constructor(
         } else {
             Log.i("EmailSyncWorker", "No new emails detected (timestamp matched lastKnownTimestamp).")
         }
-        accountManager.setLastKnownEmailId(accountId, newTimestamp.toString())
+        accountManager.setLastKnownEmailId(accountId, maxOf(lastKnownLong, newTimestamp).toString())
+        emailRepository.triggerBodyBackfill(accountId)
         return Pair(false, false)
     }
 
