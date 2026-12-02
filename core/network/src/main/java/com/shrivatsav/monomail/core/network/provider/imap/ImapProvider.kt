@@ -103,6 +103,51 @@ class ImapProvider(
             else -> null
         }
     }
+    suspend fun watchInboxChanges(onChange: suspend () -> Unit) =
+        withContext(Dispatchers.IO) {
+            val store = pool.createDedicatedIdleStore()
+            val executor = java.util.concurrent.Executors.newCachedThreadPool()
+            val changes = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+            var folder: org.eclipse.angus.mail.imap.IMAPFolder? = null
+            var manager: org.eclipse.angus.mail.imap.IdleManager? = null
+            try {
+                check((store as org.eclipse.angus.mail.imap.IMAPStore).hasCapability("IDLE"))
+                val inbox = store.getFolder("INBOX") as org.eclipse.angus.mail.imap.IMAPFolder
+                folder = inbox
+                inbox.open(Folder.READ_ONLY)
+                val idleManager = org.eclipse.angus.mail.imap.IdleManager(Session.getInstance(Properties()), executor)
+                manager = idleManager
+                inbox.addMessageCountListener(object : jakarta.mail.event.MessageCountAdapter() {
+                    override fun messagesAdded(event: jakarta.mail.event.MessageCountEvent) {
+                        changes.trySend(Unit)
+                    }
+                    override fun messagesRemoved(event: jakarta.mail.event.MessageCountEvent) {
+                        changes.trySend(Unit)
+                    }
+                })
+                inbox.addConnectionListener(object : jakarta.mail.event.ConnectionAdapter() {
+                    override fun disconnected(event: jakarta.mail.event.ConnectionEvent) { changes.close() }
+                    override fun closed(event: jakarta.mail.event.ConnectionEvent) { changes.close() }
+                })
+                idleManager.watch(inbox)
+                android.util.Log.i("InboxPush", "IMAP IDLE connected")
+                onChange()
+                while (true) {
+                    val event = kotlinx.coroutines.withTimeoutOrNull(20 * 60 * 1000L) { changes.receiveCatching() }
+                    if (event == null || event.isClosed) break
+                    kotlinx.coroutines.delay(750)
+                    idleManager.watch(inbox)
+                    onChange()
+                }
+            } finally {
+                changes.close()
+                manager?.stop()
+                runCatching { folder?.close(false) }
+                runCatching { store.close() }
+                executor.shutdownNow()
+            }
+        }
+
     override suspend fun listThreads(
         folder: EmailFolder,
         maxResults: Int,

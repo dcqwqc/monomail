@@ -31,6 +31,7 @@ import com.shrivatsav.monomail.core.data.settings.SyncFrequency
 import com.shrivatsav.monomail.ui.navigation.NavGraph
 import com.shrivatsav.monomail.ui.theme.MonoMailTheme
 import com.shrivatsav.monomail.core.data.worker.EmailSyncWorker
+import com.shrivatsav.monomail.core.data.worker.InboxPushService
 import com.shrivatsav.monomail.worker.GraphSubscriptionRenewalWorker
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -113,6 +114,8 @@ class MainActivity : ComponentActivity() {
             // Re-schedule background sync whenever sync frequency changes
             LaunchedEffect(settings.syncFrequency) {
                 scheduleBackgroundSync(settings.syncFrequency)
+                if (settings.syncFrequency == SyncFrequency.MANUAL) InboxPushService.stop(this@MainActivity)
+                else InboxPushService.start(this@MainActivity)
             }
             }
         }
@@ -125,6 +128,7 @@ class MainActivity : ComponentActivity() {
             accountManager.setLastActiveTime(System.currentTimeMillis())
         }
         scheduleAdaptiveSync(0)
+        if (settingsDataStore.settingsFlow.value.syncFrequency != SyncFrequency.MANUAL) InboxPushService.start(this)
     }
 
 

@@ -105,22 +105,6 @@ internal fun buildBodyBackfillNotification(context: Context, completed: Int, tot
         .setOnlyAlertOnce(true)
         .addAction(0, "Cancel", NotificationActionReceiver.createCancelBodyBackfillPendingIntent(context))
 
-    // Live Updates opt-in (Android 16+): promotes the ongoing notification to
-    // the top of the shade / lock screen / status-bar chip. Guarded for
-    // pre-16 devices — invoking setRequestPromotedOngoing on an older
-    // platform throws NoSuchMethodError and crashes the backfill service
-    // (observed on Android ≤ 15 during account setup). The catch(Throwable)
-    // is a belt-and-suspenders fallback: any failure — missing method, odd
-    // OEM ROM — logs and falls through to the classic progress bar below,
-    // which works on every API level we ship (minSdk 26).
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-        try {
-            builder.setRequestPromotedOngoing(true)
-        } catch (t: Throwable) {
-            Log.w("BodyBackfill", "Live updates unavailable, using classic progress notification", t)
-        }
-    }
-
     builder.setProgress(total, completed, total == 0)
     return builder.build()
 }

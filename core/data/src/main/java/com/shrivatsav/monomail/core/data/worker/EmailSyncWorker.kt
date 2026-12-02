@@ -18,9 +18,8 @@ import kotlinx.coroutines.withContext
 
 @HiltWorker
 class EmailSyncWorker @AssistedInject constructor(
-    private val emailRepository: EmailRepository,
+    private val syncEngine: InboxSyncEngine,
     private val accountManager: AccountManager,
-    private val settingsDataStore: com.shrivatsav.monomail.core.data.settings.SettingsDataStore,
     @Assisted appContext: Context,
     @Assisted workerParams: WorkerParameters
 ) : CoroutineWorker(appContext, workerParams) {
@@ -44,93 +43,11 @@ class EmailSyncWorker @AssistedInject constructor(
         }
         val results = coroutineScope {
             accounts.map { account ->
-                async(Dispatchers.IO) { syncAccount(account) }
+                async(Dispatchers.IO) { syncEngine.syncAccount(account, backfill = true) }
             }.awaitAll()
         }
         val overallHasFailure = results.any { it.first }
         return if (overallHasFailure) Result.retry() else Result.success()
     }
 
-    private suspend fun syncAccount(account: com.shrivatsav.monomail.core.data.auth.UserProfile): Pair<Boolean, Boolean> {
-        val accountId = account.id
-        val lastKnownTimestamp = accountManager.getLastKnownEmailId(accountId)
-        Log.i("EmailSyncWorker", "Starting sync for account $accountId (lastKnownTimestamp: $lastKnownTimestamp)")
-        // Deliver queued sends first: a send stuck in pending_sends (undo-send
-        // countdown expired without the app being opened) must not wait for
-        // the user to reopen the inbox. Failures keep the row for the next run.
-        try {
-            emailRepository.drainPendingSendsForAccount(accountId)
-        } catch (e: Exception) {
-            Log.w(TAG, "Draining pending sends failed for $accountId", e)
-        }
-        val refreshResult = emailRepository.refreshInbox(InboxTab.INBOX, accountId = accountId)
-
-        if (refreshResult.isFailure) {
-            return handleSyncFailure(accountId, refreshResult.exceptionOrNull())
-        }
-
-        val newestThread = emailRepository.getLatestInboxThread(accountId) ?: run {
-            Log.w("EmailSyncWorker", "getLatestInboxThread returned null for $accountId")
-            return Pair(false, false)
-        }
-
-        val newTimestamp = newestThread.date
-        Log.i("EmailSyncWorker", "Latest thread for $accountId: subject='${newestThread.subject}', date=$newTimestamp")
-        
-        // Check if the latest message is a draft or was sent by this account to avoid false notifications
-        val latestEmail = emailRepository.getEmailEntityById(newestThread.latestMessageId, accountId)
-        val isLatestDraft = latestEmail?.inDrafts == true
-        val isSelfSent = latestEmail?.fromEmail?.equals(account.email, ignoreCase = true) == true
-
-        val lastKnownLong = lastKnownTimestamp?.toLongOrNull() ?: 0L
-        val isTrulyNew = newTimestamp > lastKnownLong
-        val isUnread = !newestThread.isRead
-
-        if (lastKnownTimestamp != null && isTrulyNew && !isLatestDraft && !isSelfSent && isUnread) {
-            val disabledAccounts = settingsDataStore.settingsFlow.value.disabledNotificationAccounts
-            if (disabledAccounts.contains(accountId)) {
-                Log.i("EmailSyncWorker", "New email detected for $accountId, but notifications are disabled for this account. Skipping notification banner.")
-            } else {
-                Log.i("EmailSyncWorker", "New email detected for $accountId! Showing notification...")
-                showNotification(account, newestThread, accountId.hashCode())
-            }
-        } else if (isLatestDraft) {
-            Log.i("EmailSyncWorker", "Newest message is a draft. Skipping notification banner.")
-        } else if (isSelfSent) {
-            Log.i("EmailSyncWorker", "Newest message was sent by this account. Skipping notification banner.")
-        } else if (lastKnownTimestamp == null) {
-            Log.i("EmailSyncWorker", "lastKnownTimestamp was null (first sync baseline). Skipping notification banner.")
-        } else {
-            Log.i("EmailSyncWorker", "No new emails detected (timestamp matched lastKnownTimestamp).")
-        }
-        accountManager.setLastKnownEmailId(accountId, maxOf(lastKnownLong, newTimestamp).toString())
-        emailRepository.triggerBodyBackfill(accountId)
-        return Pair(false, false)
-    }
-
-    private fun handleSyncFailure(accountId: String, error: Throwable?): Pair<Boolean, Boolean> {
-        val msg = error?.message ?: ""
-        return if (msg.contains("sign in", ignoreCase = true) || msg.contains("Session expired", ignoreCase = true) || msg.contains("Authentication failed", ignoreCase = true)) {
-            Log.w("EmailSyncWorker", "Auth failure for account $accountId — skipping retry")
-            Pair(false, true)
-        } else {
-            Log.e("EmailSyncWorker", "refreshInbox failed for account $accountId", error)
-            Pair(true, false)
-        }
-    }
-
-    private suspend fun showNotification(
-        account: com.shrivatsav.monomail.core.data.auth.UserProfile,
-        thread: com.shrivatsav.monomail.data.model.EmailThread,
-        notificationId: Int
-    ) {
-        showNewEmailNotification(
-            context = applicationContext,
-            account = account,
-            thread = thread,
-            notificationId = notificationId,
-            quickActions = settingsDataStore.settingsFlow.value.notificationQuickActions,
-            profile = settingsDataStore.getNotificationProfile(account.id)
-        )
-    }
 }

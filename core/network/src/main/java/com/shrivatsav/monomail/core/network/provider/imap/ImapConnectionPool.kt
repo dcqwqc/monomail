@@ -180,7 +180,9 @@ class ImapConnectionPool(
     /**
      * Create a new IMAP Store with optimized settings.
      */
-    private fun createStore(): Store {
+    internal fun createDedicatedIdleStore(): Store = createStore(20_000, true)
+
+    private fun createStore(timeoutMs: Int = 10_000, socketChannels: Boolean = false): Store {
         val props = Properties()
         val protocol = if (config.imapSsl) "imaps" else "imap"
 
@@ -191,7 +193,8 @@ class ImapConnectionPool(
 
         // Timeouts
         props["mail.$protocol.connectiontimeout"] = "10000"  // 10s connect
-        props["mail.$protocol.timeout"] = "10000"            // 10s read
+        props["mail.$protocol.timeout"] = timeoutMs.toString()            // 10s read
+        if (socketChannels) props["mail.$protocol.usesocketchannels"] = "true"
         props["mail.$protocol.fetchsize"] = "65536"   // fetch content in 64KB chunks so a capped read stops the download early
 
         // Keep-alive
