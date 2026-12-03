@@ -77,6 +77,14 @@ class EmailDetailViewModel @Inject constructor(
     private val threadKey = combine(_threadId, _accountId) { threadId, accountId -> threadId to accountId }
         .distinctUntilChanged()
     private val focusedEmailId = savedStateHandle.get<String>("focusedId")
+
+    fun getActionSender(emails: List<Email>): String? {
+        val selected = emails.firstOrNull { it.id == focusedEmailId }
+            ?: emails.lastOrNull { !it.fromEmail.equals(_currentUserEmail.value, ignoreCase = true) }
+        return selected?.fromEmail?.takeIf { it.isNotBlank() && !it.equals(_currentUserEmail.value, ignoreCase = true) }
+            ?.let(com.shrivatsav.monomail.core.data.settings.BlockedSenderRules::normalize)
+            ?.takeIf(com.shrivatsav.monomail.core.data.settings.BlockedSenderRules::isValid)
+    }
     private val _expandedEmailIds = MutableStateFlow<Set<String>>(emptySet())
     private val reloadRequests = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 1)
 
@@ -250,9 +258,12 @@ class EmailDetailViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            merge(threadKey, reloadRequests).collectLatest { (id, accountId) ->
+            merge(
+                threadKey.map { (id, accountId) -> Triple(id, accountId, false) },
+                reloadRequests.map { (id, accountId) -> Triple(id, accountId, true) }
+            ).collectLatest { (id, accountId, forceRefresh) ->
                 if (id.isNotEmpty() && accountId.isNotEmpty()) {
-                    loadThread(id, accountId)
+                    loadThread(id, accountId, forceRefresh)
                 }
             }
         }
@@ -301,13 +312,13 @@ class EmailDetailViewModel @Inject constructor(
         reloadRequests.tryEmit(id to accountId)
     }
 
-    private suspend fun loadThread(id: String, accountId: String) {
+    private suspend fun loadThread(id: String, accountId: String, forceRefresh: Boolean) {
         _error.value = null
         _isLoading.value = true
         try {
             repository.markThreadAsRead(id, accountId)
             val cached = repository.getThreadEmailsFlow(id, accountId).first()
-            if (cached.isNotEmpty() && cached.all { it.body.isNotBlank() }) return
+            if (!forceRefresh && cached.isNotEmpty() && cached.all { it.body.isNotBlank() }) return
             var failure: Throwable? = null
             for (attempt in 0 until DETAIL_FETCH_ATTEMPTS) {
                 val result = repository.refreshThread(id, accountId)

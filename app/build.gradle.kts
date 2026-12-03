@@ -97,8 +97,8 @@ android {
         applicationId = "de.qwqc.monomail"
         minSdk = 26
         targetSdk = 37
-        versionCode = 97
-        versionName = "1.8.13-qwqc.5"
+        versionCode = 98
+        versionName = "1.8.13-qwqc.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

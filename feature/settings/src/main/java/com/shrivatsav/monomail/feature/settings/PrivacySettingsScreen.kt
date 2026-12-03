@@ -22,10 +22,17 @@ internal fun PrivacySettingsScreen(
         val accounts by produceState(initialValue = emptyList<com.shrivatsav.monomail.core.data.auth.UserProfile>(), authManager) {
             value = authManager.getAccounts()
         }
+        Text("Blocked senders", style = MaterialTheme.typography.titleSmall)
+        Text("Blocked addresses are hidden from your inbox and new-mail notifications on this device. Messages stay on your mail server and are not moved to Spam or deleted.", style = MaterialTheme.typography.bodySmall)
+        if (accounts.isEmpty()) {
+            Text("No email accounts available", style = MaterialTheme.typography.bodyMedium)
+        }
         accounts.forEach { account ->
             val blocked by viewModel.blockedSendersFlow(account.id).collectAsState(initial = emptySet())
-            if (blocked.isNotEmpty()) {
-                Text("Blocked senders · ${account.email}", style = MaterialTheme.typography.titleSmall)
+            Text(account.email, style = MaterialTheme.typography.bodyMedium)
+            if (blocked.isEmpty()) {
+                Text("No blocked senders", style = MaterialTheme.typography.bodySmall)
+            } else {
                 SettingsCard {
                     blocked.sorted().forEach { sender ->
                         Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {

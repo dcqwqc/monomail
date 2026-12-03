@@ -120,6 +120,7 @@ import com.shrivatsav.monomail.ui.theme.MonoTween
 import androidx.compose.material3.ModalBottomSheet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -161,9 +162,7 @@ fun EmailDetailScreen(
     val use24HourTime by viewModel.use24HourTime.collectAsState()
     val currentUserEmail by viewModel.currentUserEmail.collectAsState()
     val blockedSenders by viewModel.blockedSenders.collectAsState()
-    val selectedSender = (state as? EmailDetailState.Success)?.emails
-        ?.lastOrNull { it.fromEmail.isNotBlank() && !it.fromEmail.equals(currentUserEmail, ignoreCase = true) }
-        ?.fromEmail?.trim()?.lowercase(java.util.Locale.ROOT)
+    val selectedSender = viewModel.getActionSender((state as? EmailDetailState.Success)?.emails.orEmpty())
 
 
     Scaffold(
@@ -1209,6 +1208,12 @@ private fun EmailWebViewCard(
     var rendererRetryCount by remember(emailId, htmlContent, allowRemoteImages) { mutableStateOf(0) }
     var isLoaded by remember(emailId, htmlContent, allowRemoteImages, renderGeneration) { mutableStateOf(false) }
     var loadError by remember(emailId, htmlContent, allowRemoteImages, renderGeneration) { mutableStateOf<String?>(null) }
+    LaunchedEffect(emailId, htmlContent, allowRemoteImages, renderGeneration, isLoaded, loadError) {
+        if (htmlContent.isNotBlank() && !isLoaded && loadError == null) {
+            delay(12000)
+            if (!isLoaded && loadError == null) loadError = "Email rendering is taking too long."
+        }
+    }
     var emailContentWebView by remember(emailId, htmlContent, allowRemoteImages, renderGeneration) { mutableStateOf<WebView?>(null) }
     DisposableEffect(emailId, htmlContent, allowRemoteImages, renderGeneration) {
         onDispose { emailContentWebView?.apply { removeAllViews(); destroy() }; emailContentWebView = null }
