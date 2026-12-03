@@ -160,6 +160,11 @@ fun EmailDetailScreen(
     val isDeveloperMode by viewModel.isDeveloperMode.collectAsState()
     val use24HourTime by viewModel.use24HourTime.collectAsState()
     val currentUserEmail by viewModel.currentUserEmail.collectAsState()
+    val blockedSenders by viewModel.blockedSenders.collectAsState()
+    val selectedSender = (state as? EmailDetailState.Success)?.emails
+        ?.lastOrNull { it.fromEmail.isNotBlank() && !it.fromEmail.equals(currentUserEmail, ignoreCase = true) }
+        ?.fromEmail?.trim()?.lowercase(java.util.Locale.ROOT)
+
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -217,6 +222,16 @@ fun EmailDetailScreen(
                                 text = { Text("Archive") },
                                 onClick = { showMenu = false; viewModel.archiveThread(onComplete = { onBack() }) }
                             )
+                            if (selectedSender != null) {
+                                val senderBlocked = selectedSender in blockedSenders
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(if (senderBlocked) "Unblock sender" else "Block sender") },
+                                    onClick = {
+                                        showMenu = false
+                                        viewModel.setSenderBlocked(selectedSender, !senderBlocked)
+                                    }
+                                )
+                            }
                             androidx.compose.material3.DropdownMenuItem(
                                 text = { Text("Move to Trash") },
                                 onClick = { showMenu = false; viewModel.trashThread(onComplete = { onBack() }) }
@@ -1194,11 +1209,6 @@ private fun EmailWebViewCard(
     var rendererRetryCount by remember(emailId, htmlContent, allowRemoteImages) { mutableStateOf(0) }
     var isLoaded by remember(emailId, htmlContent, allowRemoteImages, renderGeneration) { mutableStateOf(false) }
     var loadError by remember(emailId, htmlContent, allowRemoteImages, renderGeneration) { mutableStateOf<String?>(null) }
-    val alpha by animateFloatAsState(
-        targetValue = if (isLoaded) 1f else 0f,
-        animationSpec = tween(300),
-        label = "WebViewFade"
-    )
     var emailContentWebView by remember(emailId, htmlContent, allowRemoteImages, renderGeneration) { mutableStateOf<WebView?>(null) }
     DisposableEffect(emailId, htmlContent, allowRemoteImages, renderGeneration) {
         onDispose { emailContentWebView?.apply { removeAllViews(); destroy() }; emailContentWebView = null }
@@ -1221,8 +1231,7 @@ private fun EmailWebViewCard(
                 val callbackGeneration = renderGeneration
                 AndroidView(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                        .clip(cornerShape(16.dp)).background(cardBgColor, cornerShape(16.dp)).padding(12.dp)
-                        .alpha(alpha),
+                        .clip(cornerShape(16.dp)).background(cardBgColor, cornerShape(16.dp)).padding(12.dp),
                     factory = { context ->
                         WebView(context).apply {
                             emailContentWebView = this

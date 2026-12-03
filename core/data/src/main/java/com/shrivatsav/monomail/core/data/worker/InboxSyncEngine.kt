@@ -62,8 +62,11 @@ class InboxSyncEngine @Inject constructor(
         val lastKnownLong = lastKnownTimestamp?.toLongOrNull() ?: 0L
         val isTrulyNew = newTimestamp > lastKnownLong
         val isUnread = !newestThread.isRead
+        val senderBlocked = com.shrivatsav.monomail.core.data.settings.BlockedSenderRules.matches(
+            newestThread.fromEmail, settingsDataStore.getBlockedSenders(accountId)
+        )
 
-        if (lastKnownTimestamp != null && isTrulyNew && !isLatestDraft && !isSelfSent && isUnread) {
+        if (lastKnownTimestamp != null && isTrulyNew && !isLatestDraft && !isSelfSent && !senderBlocked && isUnread) {
             val disabledAccounts = settingsDataStore.settingsFlow.value.disabledNotificationAccounts
             if (disabledAccounts.contains(accountId)) {
                 Log.i("EmailSyncWorker", "New email detected for $accountId, but notifications are disabled for this account. Skipping notification banner.")

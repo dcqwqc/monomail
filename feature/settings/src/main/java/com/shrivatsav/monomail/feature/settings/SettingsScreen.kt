@@ -78,6 +78,7 @@ fun SettingsScreen(
             SettingsSection.PRIVACY -> PrivacySettingsScreen(
                 viewModel = viewModel,
                 onNavigateToPgpKeys = onNavigateToPgpKeys,
+                authManager = authManager,
                 onBack = { currentSection = null }
             )
             SettingsSection.COMPOSE -> ComposeSettingsScreen(

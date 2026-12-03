@@ -37,6 +37,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import com.shrivatsav.monomail.core.data.settings.SettingsDataStore
+import com.shrivatsav.monomail.core.data.settings.BlockedSenderRules
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
@@ -70,7 +75,8 @@ class EmailRepository(
     private val context: Context,
     private val accountManager: AccountManager,
     private val pendingActionDao: PendingActionDao,
-    private val pendingSendDao: PendingSendDao
+    private val pendingSendDao: PendingSendDao,
+    private val settingsDataStore: SettingsDataStore = SettingsDataStore(context)
 ) {
     private val threadDao = database.threadDao()
     private val emailDao = database.emailDao()
@@ -144,9 +150,9 @@ class EmailRepository(
     private suspend fun resolveAccountId(threadId: String): String {
         return threadDao.getAccountIdForThread(threadId) ?: getActiveAccountId()
     }
-    suspend fun getLatestInboxThread(accountId: String): EmailThread? {
-        return threadDao.getLatestInboxThread(accountId)?.toDomainModel()
-    }
+    suspend fun getLatestInboxThread(accountId: String): EmailThread? =
+        threadDao.getLatestInboxThread(accountId)?.toDomainModel()
+
     suspend fun getProviderForAccount(accountId: String): EmailProvider? {
         val account = accountManager.getAccounts().find { it.id == accountId } ?: return null
         if (!isGmailApiAllowed(account)) return null
@@ -165,15 +171,28 @@ class EmailRepository(
         pendingActionDao.insert(action)
     }
 
+    private fun isBlocked(sender: String, blocked: Set<String>): Boolean =
+        BlockedSenderRules.matches(sender, blocked)
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun filteredInboxThreads(source: Flow<List<ThreadEntity>>): Flow<List<EmailThread>> =
+        source.flatMapLatest { rows ->
+            settingsDataStore.blockedSendersForAccountsFlow(rows.map { it.accountId }.toSet()).map { blocked ->
+                rows.filterNot { isBlocked(it.fromEmail, blocked[it.accountId].orEmpty()) }.map { it.toDomainModel() }
+            }
+        }
+
     fun getInboxThreadsFlow(tab: InboxTab, accountId: String): Flow<List<EmailThread>> {
         return when (tab) {
             InboxTab.UNIFIED -> threadDao.getAllInboxThreads()
             else -> threadDao.getInboxThreads(accountId)
-        }.map { list -> list.map { it.toDomainModel() } }
+        }.let { source ->
+            if (tab == InboxTab.UNIFIED) getAllInboxThreadsFlow() else filteredInboxThreads(source)
+        }
     }
-    fun getAllInboxThreadsFlow(): Flow<List<EmailThread>> {
-        return threadDao.getAllInboxThreads().map { list -> list.map { it.toDomainModel() } }
-    }
+    fun getAllInboxThreadsFlow(): Flow<List<EmailThread>> =
+        filteredInboxThreads(threadDao.getAllInboxThreads())
+
     fun getSentThreadsFlow(accountId: String): Flow<List<EmailThread>> =
         threadDao.getSentThreads(accountId).map { list -> list.map { it.toDomainModel() } }
     fun getArchivedThreadsFlow(accountId: String): Flow<List<EmailThread>> =
@@ -202,14 +221,24 @@ class EmailRepository(
         threadDao.getAllSnoozedThreads().map { list -> list.map { it.toDomainModel() } }
     fun getAllSpamThreadsFlow(): Flow<List<EmailThread>> =
         threadDao.getAllSpamThreads().map { list -> list.map { it.toDomainModel() } }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun getInboxEmailsFlow(tab: InboxTab, accountId: String): Flow<List<Email>> {
         return when (tab) {
             InboxTab.UNIFIED -> emailDao.getAllInboxEmails()
             else -> emailDao.getInboxEmails(accountId)
-        }.map { list -> list.map { it.toDomainModel() } }
+        }.flatMapLatest { rows ->
+            settingsDataStore.blockedSendersForAccountsFlow(rows.map { it.accountId }.toSet()).map { blocked ->
+                rows.filterNot { isBlocked(it.fromEmail, blocked[it.accountId].orEmpty()) }.map { it.toDomainModel() }
+            }
+        }
     }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun getAllInboxEmailsFlow(): Flow<List<Email>> =
-        emailDao.getAllInboxEmails().map { list -> list.map { it.toDomainModel() } }
+        emailDao.getAllInboxEmails().flatMapLatest { rows ->
+            settingsDataStore.blockedSendersForAccountsFlow(rows.map { it.accountId }.toSet()).map { blocked ->
+                rows.filterNot { isBlocked(it.fromEmail, blocked[it.accountId].orEmpty()) }.map { it.toDomainModel() }
+            }
+        }
     fun getSentEmailsFlow(accountId: String): Flow<List<Email>> =
         emailDao.getSentEmails(accountId).map { list -> list.map { it.toDomainModel() } }
     fun getArchivedEmailsFlow(accountId: String): Flow<List<Email>> =

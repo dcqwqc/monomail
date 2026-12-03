@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -63,6 +64,16 @@ class EmailDetailViewModel @Inject constructor(
     val accountId: String get() = _accountId.value
     private val _currentUserEmail = MutableStateFlow("")
     val currentUserEmail: StateFlow<String> = _currentUserEmail.asStateFlow()
+    val blockedSenders: StateFlow<Set<String>> = _accountId.flatMapLatest { account ->
+        if (account.isBlank()) flowOf(emptySet()) else settingsDataStore.blockedSendersFlow(account)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    fun setSenderBlocked(sender: String, blocked: Boolean) {
+        val selectedAccount = _accountId.value
+        if (selectedAccount.isBlank()) return
+        viewModelScope.launch { settingsDataStore.setSenderBlocked(selectedAccount, sender, blocked) }
+    }
+
     private val threadKey = combine(_threadId, _accountId) { threadId, accountId -> threadId to accountId }
         .distinctUntilChanged()
     private val focusedEmailId = savedStateHandle.get<String>("focusedId")
@@ -295,6 +306,8 @@ class EmailDetailViewModel @Inject constructor(
         _isLoading.value = true
         try {
             repository.markThreadAsRead(id, accountId)
+            val cached = repository.getThreadEmailsFlow(id, accountId).first()
+            if (cached.isNotEmpty() && cached.all { it.body.isNotBlank() }) return
             var failure: Throwable? = null
             for (attempt in 0 until DETAIL_FETCH_ATTEMPTS) {
                 val result = repository.refreshThread(id, accountId)

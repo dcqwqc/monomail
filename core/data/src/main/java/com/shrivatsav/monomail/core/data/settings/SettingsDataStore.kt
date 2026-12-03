@@ -145,6 +145,7 @@ class SettingsDataStore(private val context: Context) {
         val SWIPE_THRESHOLD = floatPreferencesKey("swipe_threshold")
         val ADD_SIGNATURE = booleanPreferencesKey("add_signature")
         val USE_24_HOUR_TIME = booleanPreferencesKey("use_24_hour_time")
+        fun blockedSendersKey(accountId: String) = stringSetPreferencesKey("blocked_senders_$accountId")
         fun notificationProfileKey(accountId: String) =
             stringPreferencesKey("notification_profile_$accountId")
     }
@@ -219,6 +220,27 @@ class SettingsDataStore(private val context: Context) {
     }
 
     /** Per-account notification profile as a reactive flow (for the settings UI). */
+    fun blockedSendersForAccountsFlow(accountIds: Set<String>): Flow<Map<String, Set<String>>> =
+        context.dataStore.data.map { preferences ->
+            accountIds.associateWith { preferences[Keys.blockedSendersKey(it)].orEmpty() }
+        }
+
+    fun blockedSendersFlow(accountId: String): Flow<Set<String>> =
+        context.dataStore.data.map { it[Keys.blockedSendersKey(accountId)].orEmpty() }
+
+    suspend fun getBlockedSenders(accountId: String): Set<String> =
+        context.dataStore.data.first()[Keys.blockedSendersKey(accountId)].orEmpty()
+
+    suspend fun setSenderBlocked(accountId: String, sender: String, blocked: Boolean) {
+        val normalized = BlockedSenderRules.normalize(sender)
+        require(accountId.isNotBlank() && BlockedSenderRules.isValid(normalized))
+        context.dataStore.edit { preferences ->
+            val key = Keys.blockedSendersKey(accountId)
+            val existing = preferences[key].orEmpty()
+            preferences[key] = if (blocked) existing + normalized else existing - normalized
+        }
+    }
+
     fun notificationProfileFlow(accountId: String): Flow<NotificationProfile> =
         context.dataStore.data.map { prefs ->
             parseNotificationProfile(prefs[Keys.notificationProfileKey(accountId)])

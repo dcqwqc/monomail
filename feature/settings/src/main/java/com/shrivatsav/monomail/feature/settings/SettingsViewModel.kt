@@ -35,6 +35,11 @@ class SettingsViewModel @Inject constructor(
     fun setDisabledNotificationAccounts(accounts: Set<String>) = viewModelScope.launch { settingsDataStore.setDisabledNotificationAccounts(accounts) }
     fun setNotificationQuickActions(actions: Set<String>) = viewModelScope.launch { settingsDataStore.setNotificationQuickActions(actions) }
     fun notificationProfileFlow(accountId: String) = settingsDataStore.notificationProfileFlow(accountId)
+    fun blockedSendersFlow(accountId: String) = settingsDataStore.blockedSendersFlow(accountId)
+    fun unblockSender(accountId: String, sender: String) = viewModelScope.launch {
+        settingsDataStore.setSenderBlocked(accountId, sender, false)
+    }
+
     fun setNotificationProfile(accountId: String, profile: NotificationProfile) =
         viewModelScope.launch { settingsDataStore.setNotificationProfile(accountId, profile) }
     fun setSyncFrequency(freq: SyncFrequency) = viewModelScope.launch { settingsDataStore.setSyncFrequency(freq) }
