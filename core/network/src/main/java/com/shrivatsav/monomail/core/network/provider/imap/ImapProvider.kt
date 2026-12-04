@@ -670,6 +670,15 @@ class ImapProvider(
         saveToSentFolder(message)
         SendEmailResult(messageId = message.messageID, threadId = message.messageID)
     }
+    suspend fun testImapConnection() = withContext(Dispatchers.IO) {
+        val store = pool.createAuthenticationTestStore()
+        try {
+            check(store.isConnected)
+        } finally {
+            store.close()
+        }
+    }
+
     /** Verify SMTP connectivity and auth with the stored config without
      *  sending anything. Used by the setup flow so a broken/blank SMTP
      *  configuration is caught at account creation instead of at first send

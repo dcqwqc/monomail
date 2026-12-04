@@ -31,7 +31,8 @@ data class ImapAccountConfig(
     @SerializedName("username") val username: String,
     
     @SerializedName("authMethod") val authMethod: AuthMethod = AuthMethod.PASSWORD,
-    @SerializedName("displayName") val displayName: String = ""
+    @SerializedName("displayName") val displayName: String = "",
+    @SerializedName("imapLoginCompatibility") val imapLoginCompatibility: Boolean = false
 ) {
     /**
      * The SMTP settings actually used at send time, after fallbacks and
@@ -59,6 +60,17 @@ data class ImapAccountConfig(
     /** A sender's FROM domain to use as the SMTP HELO hostname. */
     fun heloDomain(from: String): String =
         from.substringAfterLast("@").ifBlank { effectiveSmtp().host }
+
+    fun supportsICloudLoginCompatibility(): Boolean =
+        imapHost.equals("imap.mail.me.com", ignoreCase = true) &&
+            imapPort == 993 && imapSsl && !imapStartTls &&
+            authMethod != AuthMethod.XOAUTH2
+
+    internal fun applyImapAuthenticationProperties(props: java.util.Properties, protocol: String) {
+        if (imapLoginCompatibility && supportsICloudLoginCompatibility() && protocol == "imaps") {
+            props["mail.imaps.auth.mechanisms"] = "LOGIN"
+        }
+    }
 
     fun toJson(): String = Gson().toJson(this)
 

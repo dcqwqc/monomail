@@ -182,6 +182,8 @@ class ImapConnectionPool(
      */
     internal fun createDedicatedIdleStore(): Store = createStore(20_000, true)
 
+    internal fun createAuthenticationTestStore(): Store = createStore()
+
     private fun createStore(timeoutMs: Int = 10_000, socketChannels: Boolean = false): Store {
         val props = Properties()
         val protocol = if (config.imapSsl) "imaps" else "imap"
@@ -216,6 +218,8 @@ class ImapConnectionPool(
         props["mail.mime.multipart.ignoremissingboundaryparameter"] = "true"
         props["mail.mime.base64.ignoreerrors"] = "true"
         props["mail.mime.decodetext.strict"] = "false"
+
+        config.applyImapAuthenticationProperties(props, protocol)
 
         val session = Session.getInstance(props)
         val newStore = session.getStore(protocol)

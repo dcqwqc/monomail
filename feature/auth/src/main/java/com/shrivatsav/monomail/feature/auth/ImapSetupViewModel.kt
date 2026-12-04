@@ -163,9 +163,18 @@ class ImapSetupViewModel @Inject constructor(
                 return@launch
             }
 
+            val password = _password.value
+            var verifiedConfig = config
             try {
-                val provider = ImapProvider(config, _password.value, context)
-                provider.listThreads(com.shrivatsav.monomail.core.network.provider.EmailFolder.INBOX, 1)
+                var provider = ImapProvider(verifiedConfig, password, context)
+                try {
+                    provider.testImapConnection()
+                } catch (e: AuthenticationFailedException) {
+                    if (!config.supportsICloudLoginCompatibility()) throw e
+                    verifiedConfig = config.copy(imapLoginCompatibility = true)
+                    provider = ImapProvider(verifiedConfig, password, context)
+                    provider.testImapConnection()
+                }
                 // IMAP verified — now verify SMTP too, so a blank/wrong
                 // outgoing config is caught here and not at first send
                 // (where it used to silently fail against localhost:25).
@@ -178,10 +187,13 @@ class ImapSetupViewModel @Inject constructor(
                     _testState.value = ImapTestState.Error("SMTP connection failed: ${e.message?.take(80)}")
                     return@launch
                 }
-                pendingProfile = buildProfile(config)
+                pendingProfile = buildProfile(verifiedConfig, password)
                 _testState.value = ImapTestState.Verified
             } catch (e: AuthenticationFailedException) {
-                _testState.value = ImapTestState.Error("Wrong username or password")
+                _testState.value = ImapTestState.Error(
+                    if (verifiedConfig.imapLoginCompatibility) "iCloud IMAP rejected both authentication methods"
+                    else "IMAP: wrong username or password"
+                )
             } catch (e: MessagingException) {
                 if (e.message?.contains("timed out") == true) {
                     _testState.value = ImapTestState.Error("Connection timed out \u2014 check host and port")
@@ -204,8 +216,7 @@ class ImapSetupViewModel @Inject constructor(
         }
     }
 
-    private fun buildProfile(config: ImapAccountConfig): com.shrivatsav.monomail.core.data.auth.UserProfile {
-        val pass = _password.value
+    private fun buildProfile(config: ImapAccountConfig, pass: String): com.shrivatsav.monomail.core.data.auth.UserProfile {
         val name = _displayName.value.ifBlank {
             if (config.isGmail()) "Gmail" else "IMAP User"
         }
