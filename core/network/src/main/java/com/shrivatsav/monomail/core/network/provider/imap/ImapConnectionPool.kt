@@ -179,10 +179,9 @@ class ImapConnectionPool(
 
     internal fun createAuthTestStore(): Store = createStore()
 
-    /**
-     * Create a new IMAP Store with optimized settings.
-     */
-    private fun createStore(): Store {
+    internal fun createDedicatedIdleStore(): Store = createStore(timeoutMs = 20_000, socketChannels = true)
+
+    internal fun buildStoreProperties(timeoutMs: Int = 10_000, socketChannels: Boolean = false): Properties {
         val props = Properties()
         val protocol = if (config.imapSsl) "imaps" else "imap"
 
@@ -193,7 +192,10 @@ class ImapConnectionPool(
 
         // Timeouts
         props["mail.$protocol.connectiontimeout"] = "10000"  // 10s connect
-        props["mail.$protocol.timeout"] = "10000"            // 10s read
+        props["mail.$protocol.timeout"] = timeoutMs.toString()
+        if (socketChannels) {
+            props["mail.$protocol.usesocketchannels"] = "true"
+        }
         props["mail.$protocol.fetchsize"] = "65536"   // fetch content in 64KB chunks so a capped read stops the download early
 
         // Keep-alive
@@ -217,6 +219,15 @@ class ImapConnectionPool(
         props["mail.mime.decodetext.strict"] = "false"
 
         config.applyImapAuthProperties(props, protocol)
+        return props
+    }
+
+    /**
+     * Create a new IMAP Store with optimized settings.
+     */
+    private fun createStore(timeoutMs: Int = 10_000, socketChannels: Boolean = false): Store {
+        val protocol = if (config.imapSsl) "imaps" else "imap"
+        val props = buildStoreProperties(timeoutMs = timeoutMs, socketChannels = socketChannels)
 
         val session = Session.getInstance(props)
         val newStore = session.getStore(protocol)
