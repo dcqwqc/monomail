@@ -3,6 +3,7 @@ package com.shrivatsav.monomail.core.network.provider.imap
 
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
+import java.util.Properties
 
 /**
  * Authentication method for IMAP/SMTP connections.
@@ -31,7 +32,8 @@ data class ImapAccountConfig(
     @SerializedName("username") val username: String,
     
     @SerializedName("authMethod") val authMethod: AuthMethod = AuthMethod.PASSWORD,
-    @SerializedName("displayName") val displayName: String = ""
+    @SerializedName("displayName") val displayName: String = "",
+    @SerializedName("imapLoginFallback") val imapLoginFallback: Boolean = false
 ) {
     /**
      * The SMTP settings actually used at send time, after fallbacks and
@@ -60,6 +62,19 @@ data class ImapAccountConfig(
     fun heloDomain(from: String): String =
         from.substringAfterLast("@").ifBlank { effectiveSmtp().host }
 
+    fun supportsICloudLoginFallback(): Boolean =
+        imapHost.trim().equals("imap.mail.me.com", ignoreCase = true) &&
+            imapPort == 993 &&
+            imapSsl &&
+            !imapStartTls &&
+            authMethod != AuthMethod.XOAUTH2
+
+    internal fun applyImapAuthProperties(props: Properties, protocol: String) {
+        if (imapLoginFallback && supportsICloudLoginFallback() && protocol == "imaps") {
+            props["mail.imaps.auth.mechanisms"] = "LOGIN"
+        }
+    }
+
     fun toJson(): String = Gson().toJson(this)
 
     /** Returns true if this is a Gmail/Googlemail account */
@@ -75,7 +90,8 @@ data class ImapAccountConfig(
          * Returns a preset configuration based on common email domains.
          */
         fun presetForHost(emailOrHost: String): ImapAccountConfig? {
-            val lower = emailOrHost.lowercase()
+            val lower = emailOrHost.trim().lowercase()
+            val domain = lower.substringAfter('@', lower)
             return when {
                 lower.contains("zoho") -> ImapAccountConfig(
                     imapHost = "imap.zoho.com", imapPort = 993, imapSsl = true, imapStartTls = false,
@@ -85,6 +101,15 @@ data class ImapAccountConfig(
                 lower.contains("gmail") || lower.contains("googlemail") -> ImapAccountConfig(
                     imapHost = "imap.gmail.com", imapPort = 993, imapSsl = true, imapStartTls = false,
                     smtpHost = "smtp.gmail.com", smtpPort = 465, smtpSsl = true, smtpStartTls = false,
+                    username = ""
+                )
+                lower.contains("icloud") ||
+                    domain == "me.com" ||
+                    domain == "mac.com" ||
+                    domain == "imap.mail.me.com" ||
+                    domain == "smtp.mail.me.com" -> ImapAccountConfig(
+                    imapHost = "imap.mail.me.com", imapPort = 993, imapSsl = true, imapStartTls = false,
+                    smtpHost = "smtp.mail.me.com", smtpPort = 587, smtpSsl = false, smtpStartTls = true,
                     username = ""
                 )
                 lower.contains("yahoo") -> ImapAccountConfig(

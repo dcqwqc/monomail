@@ -74,7 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
-private val PROVIDERS = listOf("Gmail", "Outlook", "Yahoo", "Zoho", "Custom")
+private val PROVIDERS = listOf("Gmail", "iCloud", "Outlook", "Yahoo", "Zoho", "Custom")
 
 
 @OptIn(ExperimentalMaterial3Api::class)

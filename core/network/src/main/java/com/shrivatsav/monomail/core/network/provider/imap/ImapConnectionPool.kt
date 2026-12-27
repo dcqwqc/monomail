@@ -177,6 +177,8 @@ class ImapConnectionPool(
         return false
     }
 
+    internal fun createAuthTestStore(): Store = createStore()
+
     /**
      * Create a new IMAP Store with optimized settings.
      */
@@ -213,6 +215,8 @@ class ImapConnectionPool(
         props["mail.mime.multipart.ignoremissingboundaryparameter"] = "true"
         props["mail.mime.base64.ignoreerrors"] = "true"
         props["mail.mime.decodetext.strict"] = "false"
+
+        config.applyImapAuthProperties(props, protocol)
 
         val session = Session.getInstance(props)
         val newStore = session.getStore(protocol)
