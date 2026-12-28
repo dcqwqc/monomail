@@ -99,6 +99,8 @@ class ActionQueueManager @Inject constructor(
                 PendingActionType.UNARCHIVE -> provider.unarchiveThread(action.threadId)
                 PendingActionType.DELETE -> provider.trashThread(action.threadId)
                 PendingActionType.RESTORE -> provider.restoreThread(action.threadId)
+                PendingActionType.MARK_SPAM -> provider.moveToSpam(action.threadId)
+                PendingActionType.REPORT_NOT_SPAM -> provider.reportNotSpam(action.threadId)
                 PendingActionType.MESSAGE_TOGGLE_STAR -> {
                     val starred = action.payload.toBoolean()
                     val messageId = action.emailIdsJson.takeIf { it.isNotBlank() } ?: action.threadId

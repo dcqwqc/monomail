@@ -4,6 +4,8 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
+data class ThreadSenderProjection(val threadId: String, val fromEmail: String)
+
 @Dao
 interface ThreadDao {
     @Query("""
@@ -90,8 +92,12 @@ interface ThreadDao {
     suspend fun moveToTrash(threadId: String, accountId: String)
     @Query("UPDATE threads SET inTrash = 0, inInbox = 1 WHERE threadId = :threadId AND accountId = :accountId")
     suspend fun restoreFromTrash(threadId: String, accountId: String)
+    @Query("UPDATE threads SET inInbox = 0, inSent = 0, inArchived = 0, inTrash = 0, inDrafts = 0, isSnoozed = 0, snoozedUntil = 0, inSpam = 1, isRead = 1 WHERE threadId = :threadId AND accountId = :accountId")
+    suspend fun moveToSpam(threadId: String, accountId: String)
     @Query("UPDATE threads SET inSpam = 0, inInbox = 1 WHERE threadId = :threadId AND accountId = :accountId")
     suspend fun reportNotSpam(threadId: String, accountId: String)
+    @Query("SELECT threadId, fromEmail FROM threads WHERE accountId = :accountId AND inInbox = 1 AND inTrash = 0 AND inSpam = 0")
+    suspend fun getInboxThreadSenders(accountId: String): List<ThreadSenderProjection>
     @Query("DELETE FROM threads WHERE accountId = :accountId")
     suspend fun clearForAccount(accountId: String)
 

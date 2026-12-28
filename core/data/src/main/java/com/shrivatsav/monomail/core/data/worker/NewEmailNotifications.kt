@@ -14,8 +14,10 @@ import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import androidx.core.text.HtmlCompat
 import com.shrivatsav.monomail.core.data.auth.UserProfile
+import com.shrivatsav.monomail.core.data.settings.BlockedSenderRules
 import com.shrivatsav.monomail.core.data.settings.NotificationPreview
 import com.shrivatsav.monomail.core.data.settings.NotificationProfile
+import com.shrivatsav.monomail.core.data.settings.SettingsDataStore
 import com.shrivatsav.monomail.core.data.util.canPostNotifications
 
 private const val TAG = "NewEmailNotification"
@@ -26,7 +28,7 @@ private const val TAG = "NewEmailNotification"
  * including only the quick actions the user enabled in settings.
  * Used by [EmailSyncWorker] and the Settings "test notification" button.
  */
-fun showNewEmailNotification(
+suspend fun showNewEmailNotification(
     context: Context,
     account: UserProfile,
     thread: com.shrivatsav.monomail.data.model.EmailThread,
@@ -34,6 +36,10 @@ fun showNewEmailNotification(
     quickActions: Set<String>,
     profile: NotificationProfile
 ) {
+    if (BlockedSenderRules.matches(thread.fromEmail, SettingsDataStore(context).getBlockedSenders(account.id))) {
+        Log.i(TAG, "Blocked sender notification suppressed for account ${account.id}")
+        return
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
         != PackageManager.PERMISSION_GRANTED

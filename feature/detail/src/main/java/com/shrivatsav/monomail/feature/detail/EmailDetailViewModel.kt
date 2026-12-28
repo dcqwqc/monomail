@@ -9,6 +9,7 @@ import com.shrivatsav.monomail.data.model.Email
 import com.shrivatsav.monomail.data.pgp.PgpDecryptionResult
 import com.shrivatsav.monomail.data.pgp.PgpManager
 import com.shrivatsav.monomail.core.data.repository.EmailRepository
+import com.shrivatsav.monomail.core.data.settings.BlockedSenderRules
 import com.shrivatsav.monomail.core.data.settings.EmailTheme
 import com.shrivatsav.monomail.core.data.settings.FontScale
 import com.shrivatsav.monomail.core.data.settings.SettingsDataStore
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -63,9 +65,50 @@ class EmailDetailViewModel @Inject constructor(
     val accountId: String get() = _accountId.value
     private val _currentUserEmail = MutableStateFlow("")
     val currentUserEmail: StateFlow<String> = _currentUserEmail.asStateFlow()
+    val blockedSenders: StateFlow<Set<String>> = _accountId.flatMapLatest { account ->
+        if (account.isBlank()) flowOf(emptySet()) else settingsDataStore.blockedSendersFlow(account)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+    val autoMoveBlockedToSpam: StateFlow<Boolean> = settingsDataStore.settingsFlow
+        .map { it.autoMoveBlockedToSpam }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    fun blockSenderRule(rule: String, onComplete: () -> Unit = {}) {
+        val selectedAccount = _accountId.value
+        if (selectedAccount.isBlank()) return
+        val normalized = BlockedSenderRules.normalize(rule)
+        if (!BlockedSenderRules.isValid(normalized)) return
+        if (BlockedSenderRules.isSelfRule(normalized, _currentUserEmail.value)) return
+        viewModelScope.launch {
+            repository.blockSenderRule(selectedAccount, normalized)
+            onComplete()
+        }
+    }
+
+    fun unblockMatchingRules(sender: String) {
+        val selectedAccount = _accountId.value
+        if (selectedAccount.isBlank()) return
+        val rules = BlockedSenderRules.matchingRules(sender, blockedSenders.value)
+        if (rules.isEmpty()) return
+        viewModelScope.launch {
+            rules.forEach { repository.unblockSenderRule(selectedAccount, it) }
+        }
+    }
+
     private val threadKey = combine(_threadId, _accountId) { threadId, accountId -> threadId to accountId }
         .distinctUntilChanged()
     private val focusedEmailId = savedStateHandle.get<String>("focusedId")
+
+    fun getActionSender(emails: List<Email>): String? {
+        val selfEmail = BlockedSenderRules.extractAddress(_currentUserEmail.value)
+        val selected = emails.firstOrNull { it.id == focusedEmailId }
+            ?: emails.lastOrNull {
+                val addr = BlockedSenderRules.extractAddress(it.fromEmail)
+                addr.isNotBlank() && addr != selfEmail
+            }
+        return selected?.fromEmail
+            ?.let(BlockedSenderRules::extractAddress)
+            ?.takeIf { it.isNotBlank() && it != selfEmail && BlockedSenderRules.isValidAddress(it) }
+    }
     private val _expandedEmailIds = MutableStateFlow<Set<String>>(emptySet())
     private val reloadRequests = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 1)
 
@@ -239,9 +282,12 @@ class EmailDetailViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            merge(threadKey, reloadRequests).collectLatest { (id, accountId) ->
+            merge(
+                threadKey.map { (id, accountId) -> Triple(id, accountId, false) },
+                reloadRequests.map { (id, accountId) -> Triple(id, accountId, true) }
+            ).collectLatest { (id, accountId, forceRefresh) ->
                 if (id.isNotEmpty() && accountId.isNotEmpty()) {
-                    loadThread(id, accountId)
+                    loadThread(id, accountId, forceRefresh)
                 }
             }
         }
@@ -290,11 +336,13 @@ class EmailDetailViewModel @Inject constructor(
         reloadRequests.tryEmit(id to accountId)
     }
 
-    private suspend fun loadThread(id: String, accountId: String) {
+    private suspend fun loadThread(id: String, accountId: String, forceRefresh: Boolean) {
         _error.value = null
         _isLoading.value = true
         try {
             repository.markThreadAsRead(id, accountId)
+            val cached = repository.getThreadEmailsFlow(id, accountId).first()
+            if (!forceRefresh && cached.isNotEmpty() && cached.all { it.body.isNotBlank() }) return
             var failure: Throwable? = null
             for (attempt in 0 until DETAIL_FETCH_ATTEMPTS) {
                 val result = repository.refreshThread(id, accountId)

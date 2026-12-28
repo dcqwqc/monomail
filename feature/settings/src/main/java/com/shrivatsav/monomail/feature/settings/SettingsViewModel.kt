@@ -1,6 +1,7 @@
 package com.shrivatsav.monomail.feature.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.shrivatsav.monomail.core.data.repository.EmailRepository
 import com.shrivatsav.monomail.core.data.settings.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,7 +18,8 @@ import javax.inject.Inject
 enum class UpdateState { IDLE, CHECKING, UP_TO_DATE, UPDATE_AVAILABLE, ERROR }
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
-    private val settingsDataStore: SettingsDataStore
+    private val settingsDataStore: SettingsDataStore,
+    private val emailRepository: EmailRepository
 ) : ViewModel() {
     val settings: StateFlow<AppSettings> = settingsDataStore.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
@@ -35,6 +37,16 @@ class SettingsViewModel @Inject constructor(
     fun setDisabledNotificationAccounts(accounts: Set<String>) = viewModelScope.launch { settingsDataStore.setDisabledNotificationAccounts(accounts) }
     fun setNotificationQuickActions(actions: Set<String>) = viewModelScope.launch { settingsDataStore.setNotificationQuickActions(actions) }
     fun notificationProfileFlow(accountId: String) = settingsDataStore.notificationProfileFlow(accountId)
+    fun blockedSendersFlow(accountId: String) = settingsDataStore.blockedSendersFlow(accountId)
+    fun blockSender(accountId: String, rule: String) = viewModelScope.launch {
+        emailRepository.blockSenderRule(accountId, rule)
+    }
+    fun unblockSender(accountId: String, rule: String) = viewModelScope.launch {
+        emailRepository.unblockSenderRule(accountId, rule)
+    }
+    fun setAutoMoveBlockedToSpam(enabled: Boolean) = viewModelScope.launch {
+        settingsDataStore.setAutoMoveBlockedToSpam(enabled)
+    }
     fun setNotificationProfile(accountId: String, profile: NotificationProfile) =
         viewModelScope.launch { settingsDataStore.setNotificationProfile(accountId, profile) }
     fun setSyncFrequency(freq: SyncFrequency) = viewModelScope.launch { settingsDataStore.setSyncFrequency(freq) }

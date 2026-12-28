@@ -32,6 +32,8 @@ interface EmailProvider {
     suspend fun unarchiveThread(threadId: String)
     suspend fun trashThread(threadId: String)
     suspend fun restoreThread(threadId: String)
+    suspend fun moveToSpam(threadId: String)
+    suspend fun reportNotSpam(threadId: String)
     suspend fun permanentlyDeleteThread(threadId: String)
     suspend fun toggleStar(threadId: String, starred: Boolean)
     suspend fun archiveMessage(messageId: String)

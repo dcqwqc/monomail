@@ -34,8 +34,11 @@ import com.shrivatsav.monomail.core.network.remote.RetrofitClient
 import com.shrivatsav.monomail.model.InboxTab
 import com.shrivatsav.monomail.util.cleanSubject
 import kotlinx.coroutines.Dispatchers
+import com.shrivatsav.monomail.core.data.settings.BlockedSenderRules
+import com.shrivatsav.monomail.core.data.settings.SettingsDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -70,7 +73,8 @@ class EmailRepository(
     private val context: Context,
     private val accountManager: AccountManager,
     private val pendingActionDao: PendingActionDao,
-    private val pendingSendDao: PendingSendDao
+    private val pendingSendDao: PendingSendDao,
+    private val settingsDataStore: SettingsDataStore = SettingsDataStore(context)
 ) {
     private val threadDao = database.threadDao()
     private val emailDao = database.emailDao()
@@ -122,7 +126,10 @@ class EmailRepository(
         if (ftsQuery.isBlank()) return emptyList()
         val threadIds = emailDao.searchThreadIds(ftsQuery, activeAccountId, dateFrom, dateTo, hasAttachments)
         if (threadIds.isEmpty()) return emptyList()
-        return threadDao.getThreadsByIds(threadIds, activeAccountId).map { it.toDomainModel() }
+        val blocked = settingsDataStore.getBlockedSenders(activeAccountId)
+        return threadDao.getThreadsByIds(threadIds, activeAccountId)
+            .filterNot { isBlocked(it.fromEmail, blocked) }
+            .map { it.toDomainModel() }
     }
 
     private fun buildFtsQuery(query: String, field: SearchField): String {
@@ -165,15 +172,25 @@ class EmailRepository(
         pendingActionDao.insert(action)
     }
 
+    private fun isBlocked(sender: String, blocked: Set<String>): Boolean =
+        BlockedSenderRules.matches(sender, blocked)
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun filteredInboxThreads(source: Flow<List<ThreadEntity>>): Flow<List<EmailThread>> =
+        source.flatMapLatest { rows ->
+            settingsDataStore.blockedSendersForAccountsFlow(rows.map { it.accountId }.toSet()).map { blocked ->
+                rows.filterNot { isBlocked(it.fromEmail, blocked[it.accountId].orEmpty()) }.map { it.toDomainModel() }
+            }
+        }
+
     fun getInboxThreadsFlow(tab: InboxTab, accountId: String): Flow<List<EmailThread>> {
         return when (tab) {
-            InboxTab.UNIFIED -> threadDao.getAllInboxThreads()
-            else -> threadDao.getInboxThreads(accountId)
-        }.map { list -> list.map { it.toDomainModel() } }
+            InboxTab.UNIFIED -> getAllInboxThreadsFlow()
+            else -> filteredInboxThreads(threadDao.getInboxThreads(accountId))
+        }
     }
-    fun getAllInboxThreadsFlow(): Flow<List<EmailThread>> {
-        return threadDao.getAllInboxThreads().map { list -> list.map { it.toDomainModel() } }
-    }
+    fun getAllInboxThreadsFlow(): Flow<List<EmailThread>> =
+        filteredInboxThreads(threadDao.getAllInboxThreads())
     fun getSentThreadsFlow(accountId: String): Flow<List<EmailThread>> =
         threadDao.getSentThreads(accountId).map { list -> list.map { it.toDomainModel() } }
     fun getArchivedThreadsFlow(accountId: String): Flow<List<EmailThread>> =
@@ -202,14 +219,24 @@ class EmailRepository(
         threadDao.getAllSnoozedThreads().map { list -> list.map { it.toDomainModel() } }
     fun getAllSpamThreadsFlow(): Flow<List<EmailThread>> =
         threadDao.getAllSpamThreads().map { list -> list.map { it.toDomainModel() } }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun getInboxEmailsFlow(tab: InboxTab, accountId: String): Flow<List<Email>> {
         return when (tab) {
-            InboxTab.UNIFIED -> emailDao.getAllInboxEmails()
-            else -> emailDao.getInboxEmails(accountId)
-        }.map { list -> list.map { it.toDomainModel() } }
+            InboxTab.UNIFIED -> getAllInboxEmailsFlow()
+            else -> emailDao.getInboxEmails(accountId).flatMapLatest { rows ->
+                settingsDataStore.blockedSendersForAccountsFlow(rows.map { it.accountId }.toSet()).map { blocked ->
+                    rows.filterNot { isBlocked(it.fromEmail, blocked[it.accountId].orEmpty()) }.map { it.toDomainModel() }
+                }
+            }
+        }
     }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun getAllInboxEmailsFlow(): Flow<List<Email>> =
-        emailDao.getAllInboxEmails().map { list -> list.map { it.toDomainModel() } }
+        emailDao.getAllInboxEmails().flatMapLatest { rows ->
+            settingsDataStore.blockedSendersForAccountsFlow(rows.map { it.accountId }.toSet()).map { blocked ->
+                rows.filterNot { isBlocked(it.fromEmail, blocked[it.accountId].orEmpty()) }.map { it.toDomainModel() }
+            }
+        }
     fun getSentEmailsFlow(accountId: String): Flow<List<Email>> =
         emailDao.getSentEmails(accountId).map { list -> list.map { it.toDomainModel() } }
     fun getArchivedEmailsFlow(accountId: String): Flow<List<Email>> =
@@ -457,6 +484,9 @@ class EmailRepository(
                     }
                     emailDao.insertEmails(contentSafeEmails)
                 }
+            }
+            if (tab == InboxTab.INBOX || tab == InboxTab.UNIFIED) {
+                quarantineBlockedInboxThreads(resolvedAccountId)
             }
             Result.success(listResponse.nextPageToken)
         } catch (e: RetrofitClient.AuthFailedException) {
@@ -1178,8 +1208,37 @@ class EmailRepository(
         threadDao.restoreFromTrash(threadId, accountId)
         emailDao.restoreThreadEmailsFromTrash(threadId, accountId)
     }
+    suspend fun moveToSpam(threadId: String, explicitAccountId: String? = null) {
+        val accountId = explicitAccountId ?: resolveAccountId(threadId)
+        insertPendingAction(PendingActionType.MARK_SPAM, accountId, threadId)
+        threadDao.moveToSpam(threadId, accountId)
+        emailDao.moveThreadEmailsToSpam(threadId, accountId)
+    }
+    suspend fun quarantineBlockedInboxThreads(accountId: String): Int {
+        if (!settingsDataStore.settingsFlow.value.autoMoveBlockedToSpam) return 0
+        val blocked = settingsDataStore.getBlockedSenders(accountId)
+        if (blocked.isEmpty()) return 0
+        val inboxSenders = threadDao.getInboxThreadSenders(accountId)
+        val matched = inboxSenders.filter { isBlocked(it.fromEmail, blocked) }
+        matched.forEach { moveToSpam(it.threadId, accountId) }
+        return matched.size
+    }
+    suspend fun blockSenderRule(accountId: String, rule: String, autoMoveToSpam: Boolean? = null) {
+        settingsDataStore.setSenderBlocked(accountId, rule, true)
+        val shouldMove = autoMoveToSpam ?: settingsDataStore.settingsFlow.value.autoMoveBlockedToSpam
+        if (shouldMove) {
+            val normalizedRule = setOf(BlockedSenderRules.normalize(rule))
+            threadDao.getInboxThreadSenders(accountId)
+                .filter { isBlocked(it.fromEmail, normalizedRule) }
+                .forEach { moveToSpam(it.threadId, accountId) }
+        }
+    }
+    suspend fun unblockSenderRule(accountId: String, rule: String) {
+        settingsDataStore.setSenderBlocked(accountId, rule, false)
+    }
     suspend fun reportNotSpam(threadId: String, explicitAccountId: String? = null) {
         val accountId = explicitAccountId ?: resolveAccountId(threadId)
+        insertPendingAction(PendingActionType.REPORT_NOT_SPAM, accountId, threadId)
         threadDao.reportNotSpam(threadId, accountId)
         emailDao.reportThreadEmailsNotSpam(threadId, accountId)
     }
