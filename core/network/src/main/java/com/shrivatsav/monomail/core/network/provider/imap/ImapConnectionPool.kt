@@ -292,8 +292,8 @@ class ImapConnectionPool(
             normalized.contains("archive") || normalized.contains("all mail") -> EmailFolder.ARCHIVE
             // Gmail: "[Gmail]/Trash" → Trash
             normalized.contains("trash") || normalized == "deleted messages" || normalized == "deleted items" || normalized == "bin" -> EmailFolder.TRASH
-            // Gmail: "[Gmail]/Spam" → Spam
-            normalized.contains("spam") || normalized == "junk" -> EmailFolder.SPAM
+            // Gmail: "[Gmail]/Spam" → Spam; iCloud/Outlook/Stalwart: "Junk" / "Junk E-mail" / "INBOX.Junk"
+            normalized.contains("spam") || normalized.contains("junk") || normalized == "bulk mail" -> EmailFolder.SPAM
             // Gmail: "[Gmail]/Drafts" → Drafts
             normalized.contains("draft") -> EmailFolder.DRAFT
             // Gmail: "[Gmail]/Starred" → Starred

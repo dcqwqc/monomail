@@ -34,7 +34,7 @@ enum class SettingsSection(val icon: ImageVector, val title: String, val subtitl
     APPEARANCE(Icons.Rounded.Palette, "Appearance", "Theme, font size, colors"),
     INBOX(Icons.Rounded.Inbox, "Inbox", "Threading, grouping, list density, swipe actions"),
     READING(Icons.Rounded.MenuBook, "Reading", "Inline attachments, markdown renderer"),
-    PRIVACY(Icons.Rounded.Shield, "Privacy & Security", "PGP encryption keys, remote images"),
+    PRIVACY(Icons.Rounded.Shield, "Privacy & Security", "Blocked senders, encryption, remote images"),
     COMPOSE(Icons.AutoMirrored.Rounded.Send, "Compose", "Reply defaults, confirm send, undo send"),
     NAVIGATION(Icons.Rounded.Explore, "Navigation", "Gestures & actions"),
     NOTIFICATIONS(Icons.Rounded.Notifications, "Notifications", "Alerts & sync"),
@@ -78,6 +78,7 @@ fun SettingsScreen(
             SettingsSection.PRIVACY -> PrivacySettingsScreen(
                 viewModel = viewModel,
                 onNavigateToPgpKeys = onNavigateToPgpKeys,
+                authManager = authManager,
                 onBack = { currentSection = null }
             )
             SettingsSection.COMPOSE -> ComposeSettingsScreen(

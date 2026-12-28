@@ -71,8 +71,12 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import com.shrivatsav.monomail.core.data.settings.BlockedSenderRules
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearProgressIndicator
@@ -122,6 +126,7 @@ import com.shrivatsav.monomail.ui.theme.MonoTween
 
 import androidx.compose.material3.ModalBottomSheet
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -163,6 +168,64 @@ fun EmailDetailScreen(
     val isDeveloperMode by viewModel.isDeveloperMode.collectAsState()
     val use24HourTime by viewModel.use24HourTime.collectAsState()
     val currentUserEmail by viewModel.currentUserEmail.collectAsState()
+    val blockedSenders by viewModel.blockedSenders.collectAsState()
+    val autoMoveBlockedToSpam by viewModel.autoMoveBlockedToSpam.collectAsState()
+    val selectedSender = viewModel.getActionSender((state as? EmailDetailState.Success)?.emails.orEmpty())
+    var pendingBlockSender by remember { mutableStateOf<String?>(null) }
+    pendingBlockSender?.let { sender ->
+        val domainRule = BlockedSenderRules.domainRuleFor(sender)
+            ?.takeUnless { BlockedSenderRules.isSelfRule(it, currentUserEmail) }
+        var blockEntireDomain by remember(sender) { mutableStateOf(false) }
+        val activeRule = if (blockEntireDomain && domainRule != null) domainRule else sender
+        AlertDialog(
+            onDismissRequest = { pendingBlockSender = null },
+            title = { Text("Block sender?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (autoMoveBlockedToSpam) {
+                            "Matching mail will be moved to Spam and muted on this device."
+                        } else {
+                            "Matching mail will be hidden from your inbox and new-mail notifications on this device."
+                        }
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { blockEntireDomain = false },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = !blockEntireDomain,
+                            onClick = { blockEntireDomain = false }
+                        )
+                        Text(sender, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (domainRule != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { blockEntireDomain = true },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = blockEntireDomain,
+                                onClick = { blockEntireDomain = true }
+                            )
+                            Text("Entire domain ($domainRule)", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingBlockSender = null
+                    viewModel.blockSenderRule(activeRule, onComplete = onBack)
+                }) { Text("Block") }
+            },
+            dismissButton = { TextButton(onClick = { pendingBlockSender = null }) { Text("Cancel") } }
+        )
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -220,6 +283,18 @@ fun EmailDetailScreen(
                                 text = { Text("Archive") },
                                 onClick = { showMenu = false; viewModel.archiveThread(onComplete = { onBack() }) }
                             )
+                            if (selectedSender != null) {
+                                val senderBlocked = BlockedSenderRules.matches(selectedSender, blockedSenders)
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(if (senderBlocked) "Unblock sender" else "Block sender") },
+                                    leadingIcon = { Icon(Icons.Rounded.Block, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        if (senderBlocked) viewModel.unblockMatchingRules(selectedSender)
+                                        else pendingBlockSender = selectedSender
+                                    }
+                                )
+                            }
                             androidx.compose.material3.DropdownMenuItem(
                                 text = { Text("Move to Trash") },
                                 onClick = { showMenu = false; viewModel.trashThread(onComplete = { onBack() }) }
@@ -1199,11 +1274,12 @@ private fun EmailWebViewCard(
     var rendererRetryCount by remember(emailId, htmlContent, allowRemoteImages) { mutableStateOf(0) }
     var isLoaded by remember(emailId, htmlContent, allowRemoteImages, renderGeneration) { mutableStateOf(false) }
     var loadError by remember(emailId, htmlContent, allowRemoteImages, renderGeneration) { mutableStateOf<String?>(null) }
-    val alpha by animateFloatAsState(
-        targetValue = if (isLoaded) 1f else 0f,
-        animationSpec = tween(300),
-        label = "WebViewFade"
-    )
+    LaunchedEffect(emailId, htmlContent, allowRemoteImages, renderGeneration, isLoaded, loadError) {
+        if (htmlContent.isNotBlank() && !isLoaded && loadError == null) {
+            delay(12000)
+            if (!isLoaded && loadError == null) loadError = "Email rendering is taking too long."
+        }
+    }
     var emailContentWebView by remember(emailId, htmlContent, allowRemoteImages, renderGeneration) { mutableStateOf<WebView?>(null) }
     DisposableEffect(emailId, htmlContent, allowRemoteImages, renderGeneration) {
         onDispose { emailContentWebView?.apply { removeAllViews(); destroy() }; emailContentWebView = null }
@@ -1226,8 +1302,7 @@ private fun EmailWebViewCard(
                 val callbackGeneration = renderGeneration
                 AndroidView(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                        .clip(cornerShape(16.dp)).background(cardBgColor, cornerShape(16.dp)).padding(12.dp)
-                        .alpha(alpha),
+                        .clip(cornerShape(16.dp)).background(cardBgColor, cornerShape(16.dp)).padding(12.dp),
                     factory = { context ->
                         WebView(context).apply {
                             emailContentWebView = this

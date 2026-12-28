@@ -277,6 +277,18 @@ class OutlookProvider(
     override suspend fun restoreThread(threadId: String) {
         forEachMessageInThread(threadId, operation = moveToFolder("inbox"))
     }
+    override suspend fun moveToSpam(threadId: String) {
+        forEachMessageInThread(threadId) { msg ->
+            try {
+                api.updateMessage(msg.id, OutlookUpdateMessageRequest(isRead = true))
+            } catch (_: Exception) {
+            }
+            api.moveMessage(msg.id, OutlookMoveMessageRequest("junkemail"))
+        }
+    }
+    override suspend fun reportNotSpam(threadId: String) {
+        forEachMessageInThread(threadId, operation = moveToFolder("inbox"))
+    }
     override suspend fun permanentlyDeleteThread(threadId: String) {
         forEachMessageInThread(threadId) { msg ->
             api.deleteMessage(msg.id)

@@ -103,6 +103,7 @@ data class AppSettings(
     val swipeThreshold: Float = 0.40f,
     val addSignature: Boolean = true,
     val use24HourTime: Boolean = false,
+    val autoMoveBlockedToSpam: Boolean = true,
 )
 class SettingsDataStore(private val context: Context) {
     private val gson = Gson()
@@ -145,6 +146,8 @@ class SettingsDataStore(private val context: Context) {
         val SWIPE_THRESHOLD = floatPreferencesKey("swipe_threshold")
         val ADD_SIGNATURE = booleanPreferencesKey("add_signature")
         val USE_24_HOUR_TIME = booleanPreferencesKey("use_24_hour_time")
+        val AUTO_MOVE_BLOCKED_TO_SPAM = booleanPreferencesKey("auto_move_blocked_to_spam")
+        fun blockedSendersKey(accountId: String) = stringSetPreferencesKey("blocked_senders_$accountId")
         fun notificationProfileKey(accountId: String) =
             stringPreferencesKey("notification_profile_$accountId")
     }
@@ -197,6 +200,7 @@ class SettingsDataStore(private val context: Context) {
             swipeThreshold = prefs[Keys.SWIPE_THRESHOLD]?.coerceIn(0.20f, 0.60f) ?: 0.40f,
             addSignature = prefs[Keys.ADD_SIGNATURE] ?: true,
             use24HourTime = prefs[Keys.USE_24_HOUR_TIME] ?: false,
+            autoMoveBlockedToSpam = prefs[Keys.AUTO_MOVE_BLOCKED_TO_SPAM] ?: true,
         )
     }
     private fun parseNotificationProfile(json: String?): NotificationProfile {
@@ -216,6 +220,31 @@ class SettingsDataStore(private val context: Context) {
         } catch (e: Exception) {
             NotificationProfile.defaults()
         }
+    }
+
+    /** Per-account blocked sender and domain rules as a reactive map. */
+    fun blockedSendersForAccountsFlow(accountIds: Set<String>): Flow<Map<String, Set<String>>> =
+        context.dataStore.data.map { preferences ->
+            accountIds.associateWith { BlockedSenderRules.canonicalize(preferences[Keys.blockedSendersKey(it)].orEmpty()) }
+        }
+
+    fun blockedSendersFlow(accountId: String): Flow<Set<String>> =
+        context.dataStore.data.map { BlockedSenderRules.canonicalize(it[Keys.blockedSendersKey(accountId)].orEmpty()) }
+
+    suspend fun getBlockedSenders(accountId: String): Set<String> =
+        BlockedSenderRules.canonicalize(context.dataStore.data.first()[Keys.blockedSendersKey(accountId)].orEmpty())
+
+    suspend fun setSenderBlocked(accountId: String, sender: String, blocked: Boolean) {
+        val normalized = BlockedSenderRules.normalize(sender)
+        require(accountId.isNotBlank() && BlockedSenderRules.isValid(normalized))
+        context.dataStore.edit { preferences ->
+            val key = Keys.blockedSendersKey(accountId)
+            preferences[key] = BlockedSenderRules.update(preferences[key].orEmpty(), normalized, blocked)
+        }
+    }
+
+    suspend fun setAutoMoveBlockedToSpam(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_MOVE_BLOCKED_TO_SPAM] = enabled }
     }
 
     /** Per-account notification profile as a reactive flow (for the settings UI). */

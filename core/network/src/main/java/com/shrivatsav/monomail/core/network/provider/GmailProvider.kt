@@ -265,6 +265,34 @@ class GmailProvider(
             throw e
         }
     }
+    override suspend fun moveToSpam(threadId: String) {
+        try {
+            api.modifyThread(
+                threadId,
+                ModifyThreadRequest(
+                    addLabelIds = listOf("SPAM"),
+                    removeLabelIds = listOf("INBOX", "UNREAD")
+                )
+            )
+        } catch (e: HttpException) {
+            if (e.code() in setOf(404, 410)) throw ResourceNotFoundException("Thread $threadId not found", e)
+            throw e
+        }
+    }
+    override suspend fun reportNotSpam(threadId: String) {
+        try {
+            api.modifyThread(
+                threadId,
+                ModifyThreadRequest(
+                    addLabelIds = listOf("INBOX"),
+                    removeLabelIds = listOf("SPAM")
+                )
+            )
+        } catch (e: HttpException) {
+            if (e.code() in setOf(404, 410)) throw ResourceNotFoundException("Thread $threadId not found", e)
+            throw e
+        }
+    }
     override suspend fun permanentlyDeleteThread(threadId: String) {
         try {
             api.permanentlyDeleteThread(threadId)

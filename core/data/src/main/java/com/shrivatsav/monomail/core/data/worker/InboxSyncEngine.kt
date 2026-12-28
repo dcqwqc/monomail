@@ -8,6 +8,7 @@ import com.shrivatsav.monomail.core.data.repository.EmailRepository
 import com.shrivatsav.monomail.core.data.settings.SettingsDataStore
 import com.shrivatsav.monomail.model.InboxTab
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
@@ -48,37 +49,49 @@ class InboxSyncEngine @Inject constructor(
             return handleSyncFailure(accountId, refreshResult.exceptionOrNull())
         }
 
-        val newestThread = emailRepository.getLatestInboxThread(accountId) ?: run {
-            Log.w(tag, "getLatestInboxThread returned null for $accountId")
+        val newestThread = emailRepository.getLatestInboxThread(accountId)
+        val latestAllowedThread = emailRepository.getInboxThreadsFlow(InboxTab.INBOX, accountId)
+            .first()
+            .maxByOrNull { it.date }
+
+        val checkpointTimestamp = maxOf(newestThread?.date ?: 0L, latestAllowedThread?.date ?: 0L)
+        if (checkpointTimestamp <= 0L) {
+            Log.w(tag, "No inbox threads available for $accountId")
             return Pair(false, false)
         }
 
-        val newTimestamp = newestThread.date
-
-        // Check if the latest message is a draft or was sent by this account to avoid false notifications
-        val latestEmail = emailRepository.getEmailEntityById(newestThread.latestMessageId, accountId)
+        // Check if the latest allowed message is a draft or was sent by this account to avoid false notifications
+        val latestEmail = latestAllowedThread?.let {
+            emailRepository.getEmailEntityById(it.latestMessageId, accountId)
+        }
         val isLatestDraft = latestEmail?.inDrafts == true
         val isSelfSent = latestEmail?.fromEmail?.equals(account.email, ignoreCase = true) == true
 
-        // Claim before posting so overlapping push, periodic, and adaptive
-        // workers cannot all notify for the same message.
-        val timestampAdvance = accountManager.advanceLastKnownEmailTimestamp(accountId, newTimestamp)
-        val isTrulyNew = timestampAdvance.advanced && timestampAdvance.previousTimestamp != null
-        val isUnread = !newestThread.isRead
+        // Claim atomically before posting so overlapping push, periodic, and adaptive
+        // workers cannot all notify for the same message, while preserving the filtered
+        // checkpoint even when the newest inbox item is from a blocked sender.
+        val timestampAdvance = accountManager.advanceLastKnownEmailTimestamp(accountId, checkpointTimestamp)
+        val previousTimestamp = timestampAdvance.previousTimestamp
+        val isAllowedTrulyNew = latestAllowedThread != null &&
+            previousTimestamp != null &&
+            latestAllowedThread.date > previousTimestamp
+        val isUnread = latestAllowedThread != null && !latestAllowedThread.isRead
 
-        if (isTrulyNew && !isLatestDraft && !isSelfSent && isUnread) {
+        if (isAllowedTrulyNew && !isLatestDraft && !isSelfSent && isUnread) {
             val disabledAccounts = settingsDataStore.settingsFlow.value.disabledNotificationAccounts
             if (disabledAccounts.contains(accountId)) {
                 Log.i(tag, "New email detected for $accountId, but notifications are disabled for this account. Skipping notification banner.")
             } else {
                 Log.i(tag, "New email detected for $accountId! Showing notification...")
-                showNotification(account, newestThread, accountId.hashCode())
+                showNotification(account, latestAllowedThread!!, accountId.hashCode())
             }
+        } else if (latestAllowedThread == null) {
+            Log.i(tag, "All inbox senders are blocked or inbox is empty. Skipping notification banner.")
         } else if (isLatestDraft) {
             Log.i(tag, "Newest message is a draft. Skipping notification banner.")
         } else if (isSelfSent) {
             Log.i(tag, "Newest message was sent by this account. Skipping notification banner.")
-        } else if (timestampAdvance.previousTimestamp == null) {
+        } else if (previousTimestamp == null) {
             Log.i(tag, "lastKnownTimestamp was null (first sync baseline). Skipping notification banner.")
         } else {
             Log.i(tag, "No new emails detected (timestamp matched lastKnownTimestamp).")

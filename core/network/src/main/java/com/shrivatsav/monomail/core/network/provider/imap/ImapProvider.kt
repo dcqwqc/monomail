@@ -514,8 +514,9 @@ class ImapProvider(
         val destFolder = store.getFolder(targetName)
         if (!destFolder.exists()) destFolder.create(Folder.HOLDS_MESSAGES)
 
-        // Search all cached folders for this thread, not just INBOX
-        for (srcName in folderNamesCache.values) {
+        // Search all cached folders for this thread, skipping the destination folder itself
+        for (srcName in folderNamesCache.values.distinct()) {
+            if (srcName.equals(targetName, ignoreCase = true)) continue
             val srcFolder = store.getFolder(srcName)
             if (!srcFolder.exists()) continue
 
@@ -575,6 +576,18 @@ class ImapProvider(
 
     override suspend fun restoreThread(threadId: String) {
         moveThreadBetween(threadId, EmailFolder.TRASH, EmailFolder.INBOX)
+    }
+
+    override suspend fun moveToSpam(threadId: String) {
+        try {
+            markRead(threadId, true)
+        } catch (_: Exception) {
+        }
+        moveThread(threadId, EmailFolder.SPAM)
+    }
+
+    override suspend fun reportNotSpam(threadId: String) {
+        moveThreadBetween(threadId, EmailFolder.SPAM, EmailFolder.INBOX)
     }
 
     override suspend fun permanentlyDeleteThread(threadId: String) = withStore { store ->
@@ -752,8 +765,8 @@ class ImapProvider(
             normalized.contains("archive") || normalized.contains("all mail") -> EmailFolder.ARCHIVE
             // Gmail: "[Gmail]/Trash" → Trash
             normalized.contains("trash") || normalized == "deleted messages" || normalized == "deleted items" || normalized == "bin" -> EmailFolder.TRASH
-            // Gmail: "[Gmail]/Spam" → Spam
-            normalized.contains("spam") || normalized == "junk" -> EmailFolder.SPAM
+            // Gmail: "[Gmail]/Spam" → Spam; iCloud/Outlook/Stalwart: "Junk" / "Junk E-mail" / "INBOX.Junk"
+            normalized.contains("spam") || normalized.contains("junk") || normalized == "bulk mail" -> EmailFolder.SPAM
             // Gmail: "[Gmail]/Drafts" → Drafts
             normalized.contains("draft") -> EmailFolder.DRAFT
             // Gmail: "[Gmail]/Starred" → Starred
