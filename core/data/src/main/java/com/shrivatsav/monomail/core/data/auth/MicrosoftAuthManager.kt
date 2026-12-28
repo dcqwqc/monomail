@@ -23,13 +23,29 @@ class MicrosoftAuthManager(private val context: Context, private val accountMana
     private var msalApp: com.microsoft.identity.client.IMultipleAccountPublicClientApplication? = null
     private val scopes = arrayOf("User.Read", "Mail.Read", "Mail.ReadWrite", "Mail.Send")
     suspend fun initialize(): String? = suspendCancellableCoroutine { continuation ->
+        val configResource = if (context.packageName == "com.shrivatsav.monomail") {
+            R.raw.msal_config
+        } else {
+            val config = runCatching {
+                context.resources.openRawResource(R.raw.maintained_msal_config).bufferedReader().use {
+                    org.json.JSONObject(it.readText())
+                }
+            }.getOrNull()
+            val clientId = config?.optString("client_id").orEmpty()
+            val redirect = config?.optString("redirect_uri").orEmpty()
+            if (!isMaintainedMicrosoftConfig(clientId, redirect, context.packageName)) {
+                continuation.resume("Microsoft sign-in requires a registered client ID for this Monomail build.")
+                return@suspendCancellableCoroutine
+            }
+            R.raw.maintained_msal_config
+        }
         if (msalApp != null) {
             continuation.resume(null)
             return@suspendCancellableCoroutine
         }
         PublicClientApplication.createMultipleAccountPublicClientApplication(
             context,
-            R.raw.msal_config,
+            configResource,
             object : IPublicClientApplication.IMultipleAccountApplicationCreatedListener {
                 override fun onCreated(application: com.microsoft.identity.client.IMultipleAccountPublicClientApplication) {
                     msalApp = application

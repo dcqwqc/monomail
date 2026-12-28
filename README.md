@@ -191,3 +191,7 @@ Fork → Branch → Commit → Pull Request
 ---
 
 Built by [Shrivatsav](https://github.com/shrivatsav-org)
+
+### Maintained Microsoft sign-in
+
+The maintained Android package uses its own Microsoft app registration. Do not reuse the upstream OAuth client. Run `scripts/configure-maintained-microsoft.py --registration-info` to print the registration settings. Register the Android platform and delegated Microsoft Graph permissions in a tenant you administer, with personal Microsoft accounts supported. Then run `scripts/configure-maintained-microsoft.py APPLICATION_CLIENT_ID` in the release build checkout. Build and sign the maintained GitHub release using the matching maintenance certificate. The generated configuration is local to the release checkout; missing or mismatched configuration leaves Microsoft sign-in disabled. No client secret or mailbox password is needed for this public client.

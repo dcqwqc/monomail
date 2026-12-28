@@ -55,3 +55,5 @@ guide.md
 .omp/extensions/emdash-hook.ts
 email_body_dump.md
 app/src/androidTest/java/com/shrivatsav/monomail/EmailBodyDumpTest.kt
+
+/app/src/githubRelease/res/raw/maintained_msal_config.json
